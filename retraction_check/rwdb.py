@@ -94,6 +94,12 @@ def download(dest: pathlib.Path, mailto: str, timeout: float = 300.0) -> tuple[i
             tmp.unlink(missing_ok=True)
             failures.append(f"{name}: download looks truncated ({written} bytes)")
             continue
+        try:
+            RetractionWatchDB(tmp)
+        except (OSError, ValueError, csv.Error) as exc:
+            tmp.unlink(missing_ok=True)
+            failures.append(f"{name}: invalid CSV: {exc}")
+            continue
         tmp.replace(dest)
         return written, name
     raise OSError("no Retraction Watch source worked: " + "; ".join(failures))
@@ -112,7 +118,14 @@ class RetractionWatchDB:
     def _load(self) -> None:
         csv.field_size_limit(min(sys.maxsize, 10**7))
         with open(self.path, encoding="utf-8", errors="replace", newline="") as fh:
-            for row in csv.DictReader(fh):
+            reader = csv.DictReader(fh, strict=True)
+            required = ("OriginalPaperDOI", "OriginalPaperPubMedID", "RetractionNature")
+            headers = reader.fieldnames or []
+            if any(headers.count(field) != 1 for field in required):
+                raise ValueError("missing or duplicate required Retraction Watch CSV columns")
+            for row in reader:
+                if any(row.get(field) is None for field in required):
+                    raise ValueError("incomplete Retraction Watch CSV row")
                 self.rows += 1
                 nature = (row.get("RetractionNature") or "").strip()
                 rec = RWRecord(
@@ -131,6 +144,9 @@ class RetractionWatchDB:
                 pmid = (row.get("OriginalPaperPubMedID") or "").strip()
                 if pmid.isdigit() and pmid != "0":
                     self.by_pmid.setdefault(pmid, []).append(rec)
+
+        if not self.by_doi and not self.by_pmid:
+            raise ValueError("Retraction Watch CSV has no indexed identifiers")
 
     def lookup(self, doi: str | None = None, pmid: str | None = None) -> list[RWRecord]:
         out: list[RWRecord] = []
@@ -157,7 +173,7 @@ def load_if_available(
         )
     try:
         db = RetractionWatchDB(candidate)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, csv.Error) as exc:
         return None, f"could not read Retraction Watch database: {exc}"
     age_days = (time.time() - os.path.getmtime(candidate)) / 86400
     return db, f"Retraction Watch database: {db.rows} rows, {age_days:.0f} days old"
