@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import pathlib
 import time
@@ -52,6 +53,40 @@ def _prune(message: dict) -> dict:
     return out
 
 
+def _matches_message(message: object, doi: str) -> bool:
+    """Validate identity and only the field shapes the checker consumes."""
+    if not isinstance(message, dict):
+        return False
+    identifier = message.get("DOI")
+    if not isinstance(identifier, str) or identifier.lower() != doi:
+        return False
+    for name in ("title", "container-title"):
+        values = message.get(name, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            return False
+    for name in ("updated-by", "update-to"):
+        updates = message.get(name, [])
+        if not isinstance(updates, list):
+            return False
+        for update in updates:
+            if not isinstance(update, dict) or not isinstance(update.get("type"), str):
+                return False
+            if name == "updated-by":
+                date = update.get("updated", {})
+                if not isinstance(date, dict):
+                    return False
+                parts = date.get("date-parts", [])
+                if not isinstance(parts, list) or not all(isinstance(p, list) for p in parts):
+                    return False
+    relations = message.get("relation", {})
+    if not isinstance(relations, dict):
+        return False
+    for records in relations.values():
+        if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+            return False
+    return True
+
+
 class CrossrefClient:
     def __init__(
         self,
@@ -88,7 +123,15 @@ class CrossrefClient:
             rec = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if rec.get("status") == ERROR:
+        if not isinstance(rec, dict) or rec.get("doi") != doi:
+            return None
+        if rec.get("status") not in (FOUND, NOT_FOUND):
+            return None
+        if rec["status"] == FOUND and not _matches_message(rec.get("message"), doi):
+            return None
+        fetched = rec.get("fetched")
+        if (isinstance(fetched, bool) or not isinstance(fetched, (int, float))
+                or not math.isfinite(fetched)):
             return None
         if not self.offline and self.max_age >= 0:
             age = time.time() - rec.get("fetched", 0)
@@ -125,11 +168,14 @@ class CrossrefClient:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
+            message = payload.get("message") if isinstance(payload, dict) else None
+            if not _matches_message(message, doi):
+                raise ValueError("invalid or mismatched Crossref work record")
             rec = {
                 "status": FOUND,
                 "doi": doi,
                 "fetched": time.time(),
-                "message": _prune(payload.get("message", {})),
+                "message": _prune(message),
             }
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
