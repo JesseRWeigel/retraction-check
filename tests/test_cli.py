@@ -56,6 +56,24 @@ class TestExitCodes(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("sample.bib:wakefield1998", out)
 
+    def test_mixed_bibtex_layout_cannot_hide_retracted_citation(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "mixed.bib"
+            path.write_text(
+                "@article{clean,\n  doi={10.1038/s41586-020-2649-2}\n}\n"
+                "@article{retracted, doi={10.1056/NEJMoa2007621}}\n",
+                encoding="utf-8",
+            )
+            code, out, _ = run(str(path), "--json")
+        result = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertEqual(result["summary"]["total"], 2)
+        self.assertEqual(result["summary"]["retracted"], 1)
+        self.assertTrue(any("mixed.bib:retracted" in site
+                            for r in result["results"] for site in r["sources"]))
+
     def test_clean_doi_inside_the_retracted_list_is_not_flagged(self):
         _, out, _ = run(str(FIXTURES / "retracted.txt"), "--show-clean")
         self.assertIn("[ok] 10.1038/s41586-020-2649-2", out)
