@@ -114,6 +114,19 @@ class TestExtractBibtex(unittest.TestCase):
 }
 """
 
+    def test_compact_bibtex_entries_are_not_lost_next_to_multiline(self):
+        text = (
+            "@article{a, title={An {embedded} brace}, doi={10.1234/a}} "
+            "@article{b, doi={10.1234/b}}\n"
+            "@article{c,\n doi={10.1234/c}\n}\n"
+            "@article{d, doi={10.1234/d}}"
+        )
+        cites = extract_from_bibtex(text, "refs.bib")
+        self.assertEqual(
+            [(c.key, c.source) for c in cites],
+            [(f"10.1234/{key}", f"refs.bib:{key}") for key in "abcd"],
+        )
+
     def test_reads_doi_field(self):
         cites = {c.key: c for c in extract_from_bibtex(self.BIB, "refs.bib")}
         self.assertIn("10.1234/abcd", cites)
