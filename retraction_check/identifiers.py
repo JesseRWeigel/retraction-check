@@ -126,15 +126,33 @@ def extract_from_text(text: str, filename: str = "") -> list[Citation]:
     return _dedupe(found)
 
 
-BIB_ENTRY_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,(.*?)\n\}", re.S)
+BIB_ENTRY_RE = re.compile(r"@(\w+)\s*\{\s*([^,\s{}]+)\s*,")
 BIB_FIELD_RE = re.compile(r"(\w+)\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\"[^\"]*\"|[^,\n]+)")
+
+
+def _bib_entries(text: str):
+    """Find brace-delimited entries regardless of the closing brace's indentation."""
+    end = 0
+    for match in BIB_ENTRY_RE.finditer(text):
+        if match.start() < end:
+            continue
+        depth = 1
+        for index in range(match.end(), len(text)):
+            char = text[index]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    yield match.group(2), text[match.end():index]
+                    end = index + 1
+                    break
 
 
 def extract_from_bibtex(text: str, filename: str = "") -> list[Citation]:
     """Parse @entry blocks and read doi / eprint fields, with a regex fallback."""
     found: list[Citation] = []
-    for m in BIB_ENTRY_RE.finditer(text):
-        key, body = m.group(2), m.group(3)
+    for key, body in _bib_entries(text):
         where = f"{filename}:{key}" if filename else key
         fields = {
             f.group(1).lower(): f.group(2).strip().strip("{}\"").strip()
