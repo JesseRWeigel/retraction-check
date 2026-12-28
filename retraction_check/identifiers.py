@@ -60,14 +60,19 @@ def normalize_doi(raw: str) -> str | None:
     s = re.sub(r"^(https?://)?(dx\.)?doi\.org/", "", s, flags=re.I)
     s = re.sub(r"^doi:\s*", "", s, flags=re.I)
     s = s.split("#", 1)[0].split("?", 1)[0]
-    s = s.strip(TRAILING_JUNK)
+    # Match before trimming so surrounding prose cannot affect delimiter balance.
+    match = DOI_RE.search(s)
+    if not match:
+        return None
+    s = match.group(0)
 
-    # Markdown wraps links in parens, so a DOI ending in an unmatched ")" almost
-    # always borrowed that paren from the surrounding text.
-    while s.endswith(")") and s.count(")") > s.count("("):
-        s = s[:-1].rstrip(TRAILING_JUNK)
-    while s.endswith("]") and s.count("]") > s.count("["):
-        s = s[:-1].rstrip(TRAILING_JUNK)
+    # A balanced closing delimiter can be part of the opaque DOI suffix.
+    # Strip punctuation and borrowed Markdown closers, but not real suffix bytes.
+    punctuation = TRAILING_JUNK.replace(")", "").replace("]", "").replace(">", "")
+    s = s.rstrip(punctuation)
+    pairs = {")": "(", "]": "[", ">": "<"}
+    while s and s[-1] in pairs and s.count(s[-1]) > s.count(pairs[s[-1]]):
+        s = s[:-1].rstrip(punctuation)
 
     parts = s.split("/")
     while len(parts) > 2 and parts[-1].lower() in URL_TAIL_SEGMENTS:
@@ -75,10 +80,7 @@ def normalize_doi(raw: str) -> str | None:
     s = "/".join(parts)
 
     if not DOI_RE.fullmatch(s):
-        m = DOI_RE.search(s)
-        if not m:
-            return None
-        s = m.group(0).strip(TRAILING_JUNK)
+        return None
     return s.lower()
 
 

@@ -74,6 +74,40 @@ class TestExitCodes(unittest.TestCase):
         self.assertTrue(any("mixed.bib:retracted" in site
                             for r in result["results"] for site in r["sources"]))
 
+    def test_balanced_terminal_doi_delimiters_do_not_hide_retractions(self):
+        import tempfile
+        from retraction_check.crossref import CrossrefClient, FOUND
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cache = CrossrefClient(cache_dir=root / "crossref")
+            for suffix, truncated in (("paper(v2)", "paper(v2"), ("paper[v2]", "paper[v2")):
+                doi = "10.1234/" + suffix
+                wrong = "10.1234/" + truncated
+                cache._write_cache(doi, {
+                    "status": FOUND, "doi": doi, "fetched": 0,
+                    "message": {"DOI": doi, "title": ["RETRACTED: Synthetic paper"]},
+                })
+                cache._write_cache(wrong, {
+                    "status": FOUND, "doi": wrong, "fetched": 0,
+                    "message": {"DOI": wrong, "title": ["Synthetic unrelated paper"]},
+                })
+                for filename, text in (
+                    ("list.txt", doi + "\n"),
+                    ("notes.md", f"[paper](https://doi.org/{doi}).\n"),
+                    ("refs.bib", f"@article{{paper, doi={{{doi}}}}}"),
+                ):
+                    with self.subTest(doi=doi, filename=filename):
+                        path = root / filename
+                        path.write_text(text, encoding="utf-8")
+                        out, err = io.StringIO(), io.StringIO()
+                        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                            code = main([str(path), "--offline", "--no-rw", "--json",
+                                         "--cache-dir", str(root)])
+                        result = json.loads(out.getvalue())
+                        self.assertEqual(code, 1)
+                        self.assertEqual(result["results"][0]["identifier"], doi)
+
     def test_clean_doi_inside_the_retracted_list_is_not_flagged(self):
         _, out, _ = run(str(FIXTURES / "retracted.txt"), "--show-clean")
         self.assertIn("[ok] 10.1038/s41586-020-2649-2", out)

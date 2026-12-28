@@ -42,6 +42,18 @@ class TestNormalizeDOI(unittest.TestCase):
             normalize_doi("10.1016/S0140-6736(97)11096-0"), "10.1016/s0140-6736(97)11096-0"
         )
 
+    def test_preserves_balanced_terminal_delimiters(self):
+        for raw, expected in (
+            ("10.1234/paper(v2).", "10.1234/paper(v2)"),
+            ("(https://doi.org/10.1234/paper(v2)).", "10.1234/paper(v2)"),
+            ("10.1234/paper[v2]]", "10.1234/paper[v2]"),
+            ("10.1234/paper<v2>>", "10.1234/paper<v2>"),
+            ("https://doi.org/10.1234/paper(v2)/full", "10.1234/paper(v2)"),
+            ("10.1234/abc).", "10.1234/abc"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_doi(raw), expected)
+
     def test_strips_publisher_view_suffix(self):
         self.assertEqual(
             normalize_doi(
